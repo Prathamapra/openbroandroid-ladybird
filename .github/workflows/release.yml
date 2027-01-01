@@ -1,4 +1,4 @@
-name: Release (Windows, Linux, Android)
+name: Release (Android)
 
 on:
   push:
@@ -27,14 +27,6 @@ on:
         required: false
         type: string
         default: beta
-      gecko_base:
-        description: "Desktop Gecko runtime (firefox or zen)"
-        required: false
-        type: choice
-        default: firefox
-        options:
-          - firefox
-          - zen
 
 permissions:
   contents: write
@@ -52,7 +44,6 @@ jobs:
       tag: ${{ steps.vc.outputs.tag }}
       is_prerelease: ${{ steps.vc.outputs.is_prerelease }}
       changelog_entry: ${{ steps.vc.outputs.changelog_entry }}
-      gecko_base: ${{ github.event.inputs.gecko_base || 'firefox' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,7 +57,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Verify or bump versions across all platforms
+      - name: Verify or bump Android versions
         id: vc
         uses: ./.github/actions/version-control
         with:
@@ -82,7 +73,7 @@ jobs:
         env:
           TAG: ${{ steps.vc.outputs.tag }}
         run: |
-          git add Cargo.toml crates/openbro-core/Cargo.toml crates/openbro-desktop/Cargo.toml android/app/build.gradle.kts CHANGELOG.md
+          git add crates/openbro-core/Cargo.toml android/app/build.gradle.kts CHANGELOG.md
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): ${TAG} [skip ci]"
             git push origin HEAD
@@ -93,315 +84,6 @@ jobs:
             git tag -a "$TAG" -m "openbro ${TAG}"
             git push origin "$TAG"
           fi
-
-  build-linux:
-    name: Build Linux Gecko (x86_64)
-    needs: version
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      GECKO_BASE: ${{ needs.version.outputs.gecko_base }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Checkout tagged commit
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.version.outputs.tag }}
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
-
-      - name: Cache Cargo registry & build
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: release-linux-core-x86_64
-
-      - name: Test openbro-core
-        run: cargo test -p openbro-core --target x86_64-unknown-linux-gnu
-
-      - name: Install packaging tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xz-utils unzip jq curl dpkg-dev
-
-      - name: Fetch Mozilla Gecko runtime & bundle openbro overlays
-        run: |
-          set -euo pipefail
-          STAGE="openbro-${VERSION}-linux-x86_64"
-          rm -rf "$STAGE" /tmp/gecko-dl /tmp/gecko-extract release-artifacts
-          mkdir -p /tmp/gecko-dl /tmp/gecko-extract release-artifacts
-
-          if [ "$GECKO_BASE" = "zen" ]; then
-            echo "Fetching latest Zen Browser (Mozilla Gecko) Linux x86_64..."
-            ZEN_URL=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
-              https://api.github.com/repos/zen-browser/desktop/releases/latest \
-              | jq -r '.assets[] | select(.name | test("linux-x86_64\\.tar\\.xz$")) | .browser_download_url' \
-              | head -n 1)
-            if [ -z "$ZEN_URL" ] || [ "$ZEN_URL" = "null" ]; then
-              echo "::error::Failed to find Zen Browser Linux x86_64 tar.xz asset"
-              exit 1
-            fi
-            curl -fL "$ZEN_URL" -o /tmp/gecko-dl/gecko.tar
-            GECKO_BIN="zen"
-          else
-            echo "Fetching latest Mozilla Firefox Gecko Linux x86_64..."
-            curl -fL "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US" \
-              -o /tmp/gecko-dl/gecko.tar
-            GECKO_BIN="firefox"
-          fi
-
-          tar -xf /tmp/gecko-dl/gecko.tar -C /tmp/gecko-extract
-          if [ ! -f "/tmp/gecko-extract/firefox/firefox" ] && [ -d "/tmp/gecko-extract/zen" ]; then
-            SRC_DIR="/tmp/gecko-extract/zen"
-            GECKO_BIN="zen"
-          elif [ -f "/tmp/gecko-extract/firefox/firefox" ]; then
-            SRC_DIR="/tmp/gecko-extract/firefox"
-            GECKO_BIN="firefox"
-          else
-            FOUND=$(find /tmp/gecko-extract -maxdepth 3 -type f \( -name "zen" -o -name "firefox" \) | head -n 1)
-            if [ -z "$FOUND" ]; then
-              echo "::error::Could not locate Gecko binary inside downloaded archive"
-              exit 1
-            fi
-            SRC_DIR="$(dirname "$FOUND")"
-            GECKO_BIN="$(basename "$FOUND")"
-          fi
-
-          cp -a "$SRC_DIR" "$STAGE"
-          # Remove Mozilla's built-in updater so openbro stays managed by openbro releases.
-          rm -f "$STAGE/updater" "$STAGE/updater.ini" "$STAGE/update-settings.ini"
-
-          # Install AutoConfig, Enterprise Policies, Zen-inspired obsidian chrome & home page.
-          mkdir -p "$STAGE/defaults/pref" "$STAGE/distribution/extensions" "$STAGE/openbro-assets"
-          cp packaging/gecko/defaults/pref/autoconfig.js "$STAGE/defaults/pref/autoconfig.js"
-          cp packaging/gecko/openbro.cfg "$STAGE/openbro.cfg"
-          cp packaging/gecko/distribution/policies.json "$STAGE/distribution/policies.json"
-          cp packaging/gecko/openbro/userChrome.css "$STAGE/openbro-assets/userChrome.css"
-          cp packaging/gecko/openbro/userContent.css "$STAGE/openbro-assets/userContent.css"
-
-          node -e '
-            const fs = require("fs");
-            const logo = fs.readFileSync("assets/openbro-logo.png").toString("base64");
-            const html = fs.readFileSync("packaging/gecko/openbro/home.html", "utf8")
-              .replace("{{LOGO_DATA_URL}}", "data:image/png;base64," + logo);
-            fs.writeFileSync(process.argv[1], html, "utf8");
-          ' "$STAGE/openbro-assets/home.html"
-
-          # Bundle signed uBlock Origin XPI offline (auto-installed into new profiles, toggleable ON/OFF).
-          UBO_URL=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
-            https://api.github.com/repos/gorhill/uBlock/releases/latest \
-            | jq -r '.assets[] | select(.name | test("uBlock0_.*\\.firefox\\.signed\\.xpi$")) | .browser_download_url' \
-            | head -n 1)
-          if [ -z "$UBO_URL" ] || [ "$UBO_URL" = "null" ]; then
-            echo "::error::Failed to resolve latest uBlock Origin XPI URL"
-            exit 1
-          fi
-          curl -fL "$UBO_URL" -o "$STAGE/distribution/extensions/uBlock0@raymondhill.net.xpi"
-
-          # Create openbro launcher with isolated profile & custom WM class.
-          cat > "$STAGE/openbro" <<LAUNCHER
-          #!/bin/sh
-          HERE="\$(dirname "\$(readlink -f "\$0")")"
-          PROFILE="\${XDG_CONFIG_HOME:-\$HOME/.config}/openbro/profile"
-          mkdir -p "\$PROFILE"
-          export MOZ_APP_REMOTINGNAME=openbro
-          export MOZ_DISABLE_CONTENT_SANDBOX_TELEMETRY=1
-          export MOZ_CRASHREPORTER_DISABLE=1
-          exec "\${HERE}/${GECKO_BIN}" --class=openbro --name=openbro --no-remote -profile "\$PROFILE" "\$@"
-          LAUNCHER
-          chmod 755 "$STAGE/openbro"
-
-          cp assets/openbro-logo.png "$STAGE/openbro-logo.png"
-          cp README.md LICENSE CHANGELOG.md "$STAGE/"
-          cat > "$STAGE/openbro.desktop" <<'DESKTOP'
-          [Desktop Entry]
-          Name=openbro
-          Comment=Minimalist privacy-first Gecko web browser with uBlock Origin
-          Exec=openbro %u
-          Icon=openbro
-          Terminal=false
-          Type=Application
-          StartupWMClass=openbro
-          Categories=Network;WebBrowser;
-          MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-          DESKTOP
-
-          # 1) Portable tarball
-          tar -czf "release-artifacts/${STAGE}.tar.gz" "$STAGE"
-
-          # 2) Debian (.deb) package
-          DEB_DIR="openbro_${VERSION}_amd64"
-          rm -rf "$DEB_DIR"
-          mkdir -p "$DEB_DIR/DEBIAN" \
-                   "$DEB_DIR/usr/bin" \
-                   "$DEB_DIR/usr/lib/openbro" \
-                   "$DEB_DIR/usr/share/applications" \
-                   "$DEB_DIR/usr/share/icons/hicolor/256x256/apps"
-          cp -a "$STAGE/." "$DEB_DIR/usr/lib/openbro/"
-          ln -s /usr/lib/openbro/openbro "$DEB_DIR/usr/bin/openbro"
-          cp "$STAGE/openbro.desktop" "$DEB_DIR/usr/share/applications/openbro.desktop"
-          cp "$STAGE/openbro-logo.png" "$DEB_DIR/usr/share/icons/hicolor/256x256/apps/openbro.png"
-          cat > "$DEB_DIR/DEBIAN/control" <<CONTROL
-          Package: openbro
-          Version: ${VERSION}
-          Section: web
-          Priority: optional
-          Architecture: amd64
-          Depends: libgtk-3-0, libdbus-glib-1-2, libasound2 | libasound2t64, libx11-xcb1, libxt6 | libxt6t64
-          Maintainer: Prathamapra <bhatpratham0@gmail.com>
-          Description: Minimalist, privacy-first browser powered by Mozilla Gecko (${GECKO_BASE}) and uBlock Origin
-          CONTROL
-          dpkg-deb --build --root-owner-group "$DEB_DIR" "release-artifacts/${DEB_DIR}.deb"
-
-          # 3) AppImage
-          export ARCH=x86_64
-          export APPIMAGE_EXTRACT_AND_RUN=1
-          APPDIR="openbro.AppDir"
-          rm -rf "$APPDIR"
-          mkdir -p "$APPDIR/usr/lib/openbro" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-          cp -a "$STAGE/." "$APPDIR/usr/lib/openbro/"
-          cp "$STAGE/openbro.desktop" "$APPDIR/openbro.desktop"
-          cp "$STAGE/openbro-logo.png" "$APPDIR/openbro.png"
-          cp "$STAGE/openbro-logo.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/openbro.png"
-          cat > "$APPDIR/AppRun" <<'APPRUN'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          exec "${HERE}/usr/lib/openbro/openbro" "$@"
-          APPRUN
-          chmod 755 "$APPDIR/AppRun"
-          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
-          chmod +x /tmp/appimagetool
-          /tmp/appimagetool "$APPDIR" "release-artifacts/openbro-${VERSION}-x86_64.AppImage"
-          chmod +x "release-artifacts/openbro-${VERSION}-x86_64.AppImage"
-          rm -rf /tmp/appimagetool /tmp/gecko-dl /tmp/gecko-extract
-          ls -lh release-artifacts
-
-      - name: Upload Linux release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: openbro-linux-x86_64
-          path: release-artifacts/*
-
-  build-windows:
-    name: Build Windows Gecko (x64)
-    needs: version
-    runs-on: windows-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      GECKO_BASE: ${{ needs.version.outputs.gecko_base }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Checkout tagged commit
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.version.outputs.tag }}
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Cache Cargo registry & build
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: release-windows-core-x64
-
-      - name: Test openbro-core
-        run: cargo test -p openbro-core --target x86_64-pc-windows-msvc
-
-      - name: Fetch Mozilla Gecko runtime, bundle openbro overlays & package
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $stage = "openbro-$env:VERSION-windows-x64-portable"
-          Remove-Item -Recurse -Force $stage, "gecko-dl", "gecko-extract", "release-artifacts" -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path "gecko-dl", "gecko-extract", "release-artifacts" | Out-Null
-
-          if (-not (Get-Command 7z -ErrorAction SilentlyContinue)) {
-            choco install 7zip -y --no-progress
-            $env:Path += ";C:\Program Files\7-Zip"
-          }
-
-          if ($env:GECKO_BASE -eq "zen") {
-            Write-Host "Fetching latest Zen Browser (Mozilla Gecko) Windows x64..."
-            $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "openbro-ci" }
-            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/zen-browser/desktop/releases/latest" -Headers $headers
-            $asset = $release.assets | Where-Object { $_.name -match "installer.*\.exe$" -and $_.name -notmatch "arm64" } | Select-Object -First 1
-            if (-not $asset) {
-              throw "Failed to find Zen Browser Windows x64 installer asset"
-            }
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "gecko-dl\setup.exe"
-            $exeName = "zen.exe"
-          } else {
-            Write-Host "Fetching latest Mozilla Firefox Gecko Windows x64..."
-            Invoke-WebRequest -Uri "https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US" -OutFile "gecko-dl\setup.exe"
-            $exeName = "firefox.exe"
-          }
-
-          7z x "gecko-dl\setup.exe" "-ogecko-extract" -y | Out-Null
-          $foundExe = Get-ChildItem -Path "gecko-extract" -Recurse -File -Include "zen.exe", "firefox.exe" | Select-Object -First 1
-          if (-not $foundExe) {
-            throw "Could not locate Gecko executable inside extracted installer"
-          }
-          $exeName = $foundExe.Name
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item -Path (Join-Path $foundExe.DirectoryName "*") -Destination $stage -Recurse -Force
-
-          # Remove Mozilla updater so updates stay managed by openbro releases.
-          Remove-Item -Force "$stage\updater.exe", "$stage\updater.ini", "$stage\update-settings.ini", "$stage\maintenanceservice*.exe" -ErrorAction SilentlyContinue
-
-          # Install AutoConfig, Enterprise Policies, Zen-inspired obsidian chrome & home page.
-          New-Item -ItemType Directory -Force -Path "$stage\defaults\pref", "$stage\distribution\extensions", "$stage\openbro-assets" | Out-Null
-          Copy-Item "packaging\gecko\defaults\pref\autoconfig.js" "$stage\defaults\pref\autoconfig.js" -Force
-          Copy-Item "packaging\gecko\openbro.cfg" "$stage\openbro.cfg" -Force
-          Copy-Item "packaging\gecko\distribution\policies.json" "$stage\distribution\policies.json" -Force
-          Copy-Item "packaging\gecko\openbro\userChrome.css" "$stage\openbro-assets\userChrome.css" -Force
-          Copy-Item "packaging\gecko\openbro\userContent.css" "$stage\openbro-assets\userContent.css" -Force
-
-          node -e "const fs=require('fs');const l=fs.readFileSync('assets/openbro-logo.png').toString('base64');const h=fs.readFileSync('packaging/gecko/openbro/home.html','utf8').replace('{{LOGO_DATA_URL}}','data:image/png;base64,'+l);fs.writeFileSync('$stage/openbro-assets/home.html',h,'utf8');"
-
-          # Bundle signed uBlock Origin XPI offline.
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "openbro-ci" }
-          $uboRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/gorhill/uBlock/releases/latest" -Headers $headers
-          $uboAsset = $uboRelease.assets | Where-Object { $_.name -match "uBlock0_.*\.firefox\.signed\.xpi$" } | Select-Object -First 1
-          if (-not $uboAsset) {
-            throw "Failed to resolve latest uBlock Origin XPI URL"
-          }
-          Invoke-WebRequest -Uri $uboAsset.browser_download_url -OutFile "$stage\distribution\extensions\uBlock0@raymondhill.net.xpi"
-
-          # Convert openbro-logo.png -> multi-size openbro.ico for installer & shortcuts.
-          python -m pip install --quiet pillow
-          python -c "from PIL import Image; img = Image.open('assets/openbro-logo.png').convert('RGBA'); img.save('$stage/openbro.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
-
-          # Portable launcher keeping profile beside the app.
-          @"
-          @echo off
-          start "" "%~dp0$exeName" --no-remote -profile "%~dp0profile" %*
-          "@ | Set-Content -Path "$stage\Launch openbro.cmd" -Encoding ASCII
-
-          Copy-Item "assets\openbro-logo.png", "README.md", "LICENSE", "CHANGELOG.md" "$stage\" -Force
-
-          # 1) Portable zip
-          Compress-Archive -Path "$stage\*" -DestinationPath "release-artifacts\$stage.zip" -Force
-
-          # 2) Inno Setup .exe installer
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-          }
-          & $iscc "/DAppVersion=$env:VERSION" "/DGeckoExe=$exeName" "packaging\windows\openbro.iss"
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
-
-          Remove-Item -Recurse -Force "gecko-dl", "gecko-extract" -ErrorAction SilentlyContinue
-          Get-ChildItem "release-artifacts"
-
-      - name: Upload Windows release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: openbro-windows-x64
-          path: release-artifacts/*
 
   build-android:
     name: Build Android GeckoView (APK & AAB)
@@ -486,7 +168,6 @@ jobs:
             echo "::error::Failed to resolve latest uBlock Origin XPI release URL"
             exit 1
           fi
-          echo "Downloading uBlock Origin from ${UBO_URL}"
           curl -fsSL "$UBO_URL" -o /tmp/ublock.xpi
           rm -rf android/app/src/main/assets/ublock/*
           unzip -q -o /tmp/ublock.xpi -d android/app/src/main/assets/ublock
@@ -528,10 +209,10 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [version, build-linux, build-windows, build-android]
+    needs: [version, build-android]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all platform artifacts
+      - name: Download Android artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts

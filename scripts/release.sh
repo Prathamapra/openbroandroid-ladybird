@@ -19,23 +19,26 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
+CORE_CARGO="crates/openbro-core/Cargo.toml"
+ANDROID_GRADLE="android/app/build.gradle.kts"
+
 CURRENT_VERSION=$(awk '
   /^\[package\]/ { in_pkg=1; next }
   /^\[/ { in_pkg=0 }
   in_pkg && /^version[[:space:]]*=/ {
     gsub(/.*"/, ""); gsub(/".*/, ""); print; exit
   }
-' Cargo.toml)
+' "$CORE_CARGO")
 
 if [ -z "$CURRENT_VERSION" ]; then
-  echo "Error: could not read current version from Cargo.toml."
+  echo "Error: could not read current version from $CORE_CARGO."
   exit 1
 fi
 
 SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
 
 if ! [[ "$CURRENT_VERSION" =~ $SEMVER_RE ]]; then
-  echo "Error: current version '$CURRENT_VERSION' in Cargo.toml is not valid SemVer."
+  echo "Error: current version '$CURRENT_VERSION' in $CORE_CARGO is not valid SemVer."
   exit 1
 fi
 
@@ -87,45 +90,29 @@ esac
 TAG="v${VERSION}"
 TODAY=$(date -u +%Y-%m-%d)
 
-update_cargo_version() {
-  local file="$1"
-  local tmp="${file}.tmp"
-  awk -v ver="$VERSION" '
-    /^\[package\]/ { in_pkg=1; print; next }
-    /^\[/ { in_pkg=0; print; next }
-    in_pkg && !done && /^version[[:space:]]*=/ {
-      sub(/"[^"]+"/, "\"" ver "\"")
-      done=1
-    }
-    { print }
-  ' "$file" > "$tmp" && mv "$tmp" "$file"
-}
+awk -v ver="$VERSION" '
+  /^\[package\]/ { in_pkg=1; print; next }
+  /^\[/ { in_pkg=0; print; next }
+  in_pkg && !done && /^version[[:space:]]*=/ {
+    sub(/"[^"]+"/, "\"" ver "\"")
+    done=1
+  }
+  { print }
+' "$CORE_CARGO" > "${CORE_CARGO}.tmp" && mv "${CORE_CARGO}.tmp" "$CORE_CARGO"
 
-update_cargo_version "Cargo.toml"
-if [ -f "crates/openbro-core/Cargo.toml" ]; then
-  update_cargo_version "crates/openbro-core/Cargo.toml"
-fi
-if [ -f "crates/openbro-desktop/Cargo.toml" ]; then
-  update_cargo_version "crates/openbro-desktop/Cargo.toml"
-fi
-
-if [ -f "android/app/build.gradle.kts" ]; then
-  GRADLE_TMP="android/app/build.gradle.kts.tmp"
-  awk -v ver="$VERSION" '
-    /versionCode[[:space:]]*=[[:space:]]*[0-9]+/ {
-      match($0, /[0-9]+/)
-      code = substr($0, RSTART, RLENGTH) + 1
-      $0 = substr($0, 1, RSTART - 1) code substr($0, RSTART + RLENGTH)
+awk -v ver="$VERSION" '
+  /versionCode[[:space:]]*=[[:space:]]*[0-9]+/ {
+    match($0, /[0-9]+/)
+    code = substr($0, RSTART, RLENGTH) + 1
+    $0 = substr($0, 1, RSTART - 1) code substr($0, RSTART + RLENGTH)
+  }
+  /versionName[[:space:]]*=/ {
+    if (match($0, /"[^"]+"[[:space:]]*$/)) {
+      $0 = substr($0, 1, RSTART) ver substr($0, RSTART + RLENGTH - 1)
     }
-    /versionName[[:space:]]*=/ {
-      # Replace the last quoted string (works for both plain and System.getenv fallback)
-      if (match($0, /"[^"]+"[[:space:]]*$/)) {
-        $0 = substr($0, 1, RSTART) ver substr($0, RSTART + RLENGTH - 1)
-      }
-    }
-    { print }
-  ' android/app/build.gradle.kts > "$GRADLE_TMP" && mv "$GRADLE_TMP" android/app/build.gradle.kts
-fi
+  }
+  { print }
+' "$ANDROID_GRADLE" > "${ANDROID_GRADLE}.tmp" && mv "${ANDROID_GRADLE}.tmp" "$ANDROID_GRADLE"
 
 PREV_TAG=$(git describe --tags --abbrev=0 --match "v[0-9]*" 2>/dev/null || true)
 if [ -n "$PREV_TAG" ]; then
@@ -140,7 +127,6 @@ fi
 ENTRY=$(printf "## [%s] - %s\n\n%s\n" "$VERSION" "$TODAY" "$COMMITS")
 if [ -f "CHANGELOG.md" ]; then
   if ! grep -q "^## \[${VERSION}\]" CHANGELOG.md; then
-    CL_TMP="CHANGELOG.md.tmp"
     awk -v entry="$ENTRY" '
       !inserted && /^## \[/ {
         print entry
@@ -154,19 +140,15 @@ if [ -f "CHANGELOG.md" ]; then
           print entry
         }
       }
-    ' CHANGELOG.md > "$CL_TMP" && mv "$CL_TMP" CHANGELOG.md
+    ' CHANGELOG.md > CHANGELOG.md.tmp && mv CHANGELOG.md.tmp CHANGELOG.md
   fi
 else
   printf "# Changelog\n\n%s\n" "$ENTRY" > CHANGELOG.md
 fi
 
-git add Cargo.toml CHANGELOG.md
-[ -f "crates/openbro-core/Cargo.toml" ] && git add crates/openbro-core/Cargo.toml
-[ -f "crates/openbro-desktop/Cargo.toml" ] && git add crates/openbro-desktop/Cargo.toml
-[ -f "android/app/build.gradle.kts" ] && git add android/app/build.gradle.kts
-
+git add "$CORE_CARGO" "$ANDROID_GRADLE" CHANGELOG.md
 git commit -m "chore(release): ${TAG} [skip ci]"
 git tag -a "${TAG}" -m "openbro ${TAG}"
 
-echo "Created synchronized release commit and tag ${TAG}."
+echo "Created Android release commit and tag ${TAG}."
 echo "Push with: git push origin main --tags"

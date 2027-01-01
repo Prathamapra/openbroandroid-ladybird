@@ -1,4 +1,4 @@
-name: CI (Linux, Windows, Android)
+name: CI (Android)
 
 on:
   push:
@@ -25,73 +25,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify SemVer sync across platforms
+      - name: Verify SemVer sync
         id: vc
         uses: ./.github/actions/version-control
         with:
           mode: verify
 
-      - name: Validate Gecko packaging configs
-        run: |
-          node -e '
-            const fs = require("fs");
-            JSON.parse(fs.readFileSync("packaging/gecko/distribution/policies.json", "utf8"));
-            for (const f of ["packaging/gecko/defaults/pref/autoconfig.js", "packaging/gecko/openbro.cfg"]) {
-              const src = fs.readFileSync(f, "utf8");
-              if (!src.startsWith("//")) throw new Error(f + " must start with a comment line for Mozilla AutoConfig");
-              new Function(src);
-            }
-            const html = fs.readFileSync("packaging/gecko/openbro/home.html", "utf8");
-            const m = html.match(/<script>([\s\S]*?)<\/script>/);
-            if (!m) throw new Error("Missing script block in packaging/gecko/openbro/home.html");
-            new Function(m[1]);
-            console.log("Gecko packaging configs OK");
-          '
-
-  check-desktop:
-    name: Rust Core (${{ matrix.os_name }})
+  check-core:
+    name: Test Rust Core (openbro-core)
     needs: verify-version
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os_name: linux
-            runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os_name: windows
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
 
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
-
-      - name: Install Linux desktop dependencies
-        if: matrix.os_name == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            pkg-config
+          key: android-core-tests
 
       - name: Test openbro-core
-        run: cargo test -p openbro-core --target ${{ matrix.target }}
-
-      - name: Build standalone openbro desktop browser
-        run: cargo build --release -p openbro-desktop --target ${{ matrix.target }}
+        run: cargo test -p openbro-core
 
   check-android:
     name: Android APK (GeckoView + Rust JNI)

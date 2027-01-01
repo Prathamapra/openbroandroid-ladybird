@@ -1,5 +1,5 @@
-name: "openbro Multi-Platform Version Control"
-description: "Validate, bump, and synchronize SemVer across Rust Cargo workspaces, Android Gradle, and CHANGELOG.md."
+name: "openbro Android Version Control"
+description: "Validate, bump, and synchronize SemVer across Android Gradle, openbro-core Cargo.toml, and CHANGELOG.md."
 
 inputs:
   mode:
@@ -23,7 +23,7 @@ inputs:
     required: false
     default: ""
   update_files:
-    description: "Write updated versions to Cargo.toml, crates/openbro-core/Cargo.toml, android/app/build.gradle.kts, and CHANGELOG.md"
+    description: "Write updated versions to crates/openbro-core/Cargo.toml, android/app/build.gradle.kts, and CHANGELOG.md"
     required: false
     default: "true"
 
@@ -141,22 +141,14 @@ runs:
           fs.writeFileSync(filePath, content, 'utf8');
         }
 
-        const rootCargo = 'Cargo.toml';
         const coreCargo = 'crates/openbro-core/Cargo.toml';
-        const desktopCargo = 'crates/openbro-desktop/Cargo.toml';
         const androidGradle = 'android/app/build.gradle.kts';
 
-        const rootVer = readCargoVersion(rootCargo);
-        const coreVer = fs.existsSync(coreCargo) ? readCargoVersion(coreCargo) : rootVer;
-        const desktopVer = fs.existsSync(desktopCargo) ? readCargoVersion(desktopCargo) : rootVer;
-        const gradle = fs.existsSync(androidGradle)
-          ? readGradleVersion(androidGradle)
-          : { versionName: rootVer, versionCode: 1 };
+        const coreVer = readCargoVersion(coreCargo);
+        const gradle = readGradleVersion(androidGradle);
 
         for (const [label, v] of [
-          [rootCargo, rootVer],
           [coreCargo, coreVer],
-          [desktopCargo, desktopVer],
           [androidGradle, gradle.versionName],
         ]) {
           if (!SEMVER_RE.test(v)) {
@@ -168,31 +160,29 @@ runs:
         const expectedTag = (process.env.VC_EXPECTED_TAG || '').trim();
         const prevTag = git('git describe --tags --abbrev=0 --match "v[0-9]*"') || '';
 
-        let nextVersion = rootVer;
+        let nextVersion = coreVer;
         let nextCode = gradle.versionCode;
 
         if (mode === 'verify') {
-          if (rootVer !== coreVer || rootVer !== desktopVer || rootVer !== gradle.versionName) {
-            fail(
-              `Version mismatch across platforms: ${rootCargo}=${rootVer}, ${coreCargo}=${coreVer}, ${desktopCargo}=${desktopVer}, ${androidGradle}=${gradle.versionName}`
-            );
+          if (coreVer !== gradle.versionName) {
+            fail(`Version mismatch: ${coreCargo}=${coreVer}, ${androidGradle}=${gradle.versionName}`);
           }
           if (expectedTag) {
             const cleanTag = expectedTag.replace(/^v/, '');
             if (!SEMVER_RE.test(cleanTag)) {
               fail(`Tag "${expectedTag}" is not valid SemVer (expected vMAJOR.MINOR.PATCH[-prerelease]).`);
             }
-            if (cleanTag !== rootVer) {
-              fail(`Tag "${expectedTag}" (${cleanTag}) does not match repository version "${rootVer}".`);
+            if (cleanTag !== coreVer) {
+              fail(`Tag "${expectedTag}" (${cleanTag}) does not match repository version "${coreVer}".`);
             }
           }
-          console.log(`Verified synchronized version ${rootVer} (versionCode=${nextCode}) across Linux, Windows, and Android.`);
+          console.log(`Verified synchronized Android version ${coreVer} (versionCode=${nextCode}).`);
         } else if (mode === 'bump') {
           const bump = (process.env.VC_BUMP || 'patch').trim();
           const custom = (process.env.VC_CUSTOM || '').trim().replace(/^v/, '');
           const preid = (process.env.VC_PREID || 'beta').trim();
 
-          const m = rootVer.match(SEMVER_RE);
+          const m = coreVer.match(SEMVER_RE);
           const major = Number(m[1]);
           const minor = Number(m[2]);
           const patch = Number(m[3]);
@@ -220,15 +210,13 @@ runs:
             fail(`Unsupported bump type "${bump}". Use patch, minor, major, prerelease, or custom.`);
           }
 
-          if (nextVersion !== rootVer) {
+          if (nextVersion !== coreVer) {
             nextCode = gradle.versionCode + 1;
           }
 
           if (process.env.VC_UPDATE_FILES === 'true') {
-            writeCargoVersion(rootCargo, nextVersion);
-            if (fs.existsSync(coreCargo)) writeCargoVersion(coreCargo, nextVersion);
-            if (fs.existsSync(desktopCargo)) writeCargoVersion(desktopCargo, nextVersion);
-            if (fs.existsSync(androidGradle)) writeGradleVersion(androidGradle, nextVersion, nextCode);
+            writeCargoVersion(coreCargo, nextVersion);
+            writeGradleVersion(androidGradle, nextVersion, nextCode);
           }
         } else {
           fail(`Unsupported mode "${mode}". Use 'verify' or 'bump'.`);
