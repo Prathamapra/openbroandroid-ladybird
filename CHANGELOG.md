@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.7] - 2027-01-01
+
+- refactor!: drop desktop and focus exclusively on Android platform (55af938)
+- feat(ci): add CI/CD workflows, version control action, and project setup (9b2e9bc)
+- Initial commit (42041d2)
+
 ## [1.0.6] - 2027-01-01
 
 - Maintenance and release update

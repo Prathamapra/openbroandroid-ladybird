@@ -1,6 +1,6 @@
 [package]
 name = "openbro-core"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2024"
 license = "MIT"
 description = "Shared privacy, adblock, vault, and URL normalization core for openbro (Desktop + Android)."
