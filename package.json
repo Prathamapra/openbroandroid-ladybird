@@ -1,0 +1,12 @@
+{
+  "name": "openbro-preview",
+  "private": true,
+  "version": "1.0.2",
+  "type": "module",
+  "scripts": {
+    "dev": "node preview/server.mjs",
+    "start": "node preview/server.mjs",
+    "build": "node --check preview/server.mjs",
+    "lint": "node --check preview/server.mjs"
+  }
+}

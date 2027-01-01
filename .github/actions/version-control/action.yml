@@ -1,0 +1,268 @@
+name: "openbro Multi-Platform Version Control"
+description: "Validate, bump, and synchronize SemVer across Rust Cargo workspaces, Android Gradle, and CHANGELOG.md."
+
+inputs:
+  mode:
+    description: "Operation mode: 'verify' or 'bump'"
+    required: false
+    default: "verify"
+  bump:
+    description: "Bump type when mode=bump: patch | minor | major | prerelease | custom"
+    required: false
+    default: "patch"
+  custom_version:
+    description: "Explicit SemVer version (without leading 'v') when bump=custom"
+    required: false
+    default: ""
+  prerelease_id:
+    description: "Pre-release label when bump=prerelease (alpha, beta, rc)"
+    required: false
+    default: "beta"
+  expected_tag:
+    description: "Optional git tag (e.g. v1.0.0) to match against project files in verify mode"
+    required: false
+    default: ""
+  update_files:
+    description: "Write updated versions to Cargo.toml, crates/openbro-core/Cargo.toml, android/app/build.gradle.kts, and CHANGELOG.md"
+    required: false
+    default: "true"
+
+outputs:
+  version:
+    description: "Resolved SemVer version without leading 'v'"
+    value: ${{ steps.vc.outputs.version }}
+  version_code:
+    description: "Resolved Android integer versionCode"
+    value: ${{ steps.vc.outputs.version_code }}
+  tag:
+    description: "Resolved git tag with leading 'v'"
+    value: ${{ steps.vc.outputs.tag }}
+  previous_tag:
+    description: "Previous git version tag, if any"
+    value: ${{ steps.vc.outputs.previous_tag }}
+  is_prerelease:
+    description: "True if version contains a pre-release suffix"
+    value: ${{ steps.vc.outputs.is_prerelease }}
+  changelog_entry:
+    description: "Markdown release notes generated from commits since previous tag"
+    value: ${{ steps.vc.outputs.changelog_entry }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js for version sync
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Run version control checks & updates
+      id: vc
+      shell: bash
+      env:
+        VC_MODE: ${{ inputs.mode }}
+        VC_BUMP: ${{ inputs.bump }}
+        VC_CUSTOM: ${{ inputs.custom_version }}
+        VC_PREID: ${{ inputs.prerelease_id }}
+        VC_EXPECTED_TAG: ${{ inputs.expected_tag }}
+        VC_UPDATE_FILES: ${{ inputs.update_files }}
+      run: |
+        node <<'EOF'
+        const fs = require('node:fs');
+        const { execSync } = require('node:child_process');
+
+        const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+        function fail(msg) {
+          console.error(`::error::${msg}`);
+          process.exit(1);
+        }
+
+        function setOutput(key, val) {
+          const outFile = process.env.GITHUB_OUTPUT;
+          const str = String(val ?? '');
+          if (!outFile) {
+            console.log(`${key}=${str}`);
+            return;
+          }
+          if (str.includes('\n')) {
+            const delim = `EOF_${key}_${Date.now()}`;
+            fs.appendFileSync(outFile, `${key}<<${delim}\n${str}\n${delim}\n`);
+          } else {
+            fs.appendFileSync(outFile, `${key}=${str}\n`);
+          }
+        }
+
+        function git(cmd) {
+          try {
+            return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+          } catch {
+            return '';
+          }
+        }
+
+        function readCargoVersion(filePath) {
+          const content = fs.readFileSync(filePath, 'utf8');
+          const match = content.match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
+          if (!match) fail(`Could not find [package] version in ${filePath}`);
+          return match[1].trim();
+        }
+
+        function writeCargoVersion(filePath, newVersion) {
+          const content = fs.readFileSync(filePath, 'utf8');
+          const updated = content.replace(
+            /(\[package\][\s\S]*?^version\s*=\s*")[^"]+(")/m,
+            `$1${newVersion}$2`
+          );
+          fs.writeFileSync(filePath, updated, 'utf8');
+        }
+
+        function readGradleVersion(filePath) {
+          const content = fs.readFileSync(filePath, 'utf8');
+          const nameMatch = content.match(/versionName\s*=\s*(?:System\.getenv\("OPENBRO_VERSION"\)\s*\?:\s*)?"([^"]+)"/);
+          if (!nameMatch) fail(`Could not find versionName in ${filePath}`);
+          const codeMatch = content.match(/versionCode\s*=\s*(\d+)/);
+          if (!codeMatch) fail(`Could not find versionCode in ${filePath}`);
+          return {
+            versionName: nameMatch[1].trim(),
+            versionCode: Number(codeMatch[1]),
+          };
+        }
+
+        function writeGradleVersion(filePath, newVersion, newCode) {
+          let content = fs.readFileSync(filePath, 'utf8');
+          content = content.replace(
+            /(versionName\s*=\s*(?:System\.getenv\("OPENBRO_VERSION"\)\s*\?:\s*)?")[^"]+(")/,
+            `$1${newVersion}$2`
+          );
+          content = content.replace(
+            /(versionCode\s*=\s*)\d+/,
+            `$1${newCode}`
+          );
+          fs.writeFileSync(filePath, content, 'utf8');
+        }
+
+        const rootCargo = 'Cargo.toml';
+        const coreCargo = 'crates/openbro-core/Cargo.toml';
+        const desktopCargo = 'crates/openbro-desktop/Cargo.toml';
+        const androidGradle = 'android/app/build.gradle.kts';
+
+        const rootVer = readCargoVersion(rootCargo);
+        const coreVer = fs.existsSync(coreCargo) ? readCargoVersion(coreCargo) : rootVer;
+        const desktopVer = fs.existsSync(desktopCargo) ? readCargoVersion(desktopCargo) : rootVer;
+        const gradle = fs.existsSync(androidGradle)
+          ? readGradleVersion(androidGradle)
+          : { versionName: rootVer, versionCode: 1 };
+
+        for (const [label, v] of [
+          [rootCargo, rootVer],
+          [coreCargo, coreVer],
+          [desktopCargo, desktopVer],
+          [androidGradle, gradle.versionName],
+        ]) {
+          if (!SEMVER_RE.test(v)) {
+            fail(`Invalid SemVer "${v}" in ${label}`);
+          }
+        }
+
+        const mode = process.env.VC_MODE || 'verify';
+        const expectedTag = (process.env.VC_EXPECTED_TAG || '').trim();
+        const prevTag = git('git describe --tags --abbrev=0 --match "v[0-9]*"') || '';
+
+        let nextVersion = rootVer;
+        let nextCode = gradle.versionCode;
+
+        if (mode === 'verify') {
+          if (rootVer !== coreVer || rootVer !== desktopVer || rootVer !== gradle.versionName) {
+            fail(
+              `Version mismatch across platforms: ${rootCargo}=${rootVer}, ${coreCargo}=${coreVer}, ${desktopCargo}=${desktopVer}, ${androidGradle}=${gradle.versionName}`
+            );
+          }
+          if (expectedTag) {
+            const cleanTag = expectedTag.replace(/^v/, '');
+            if (!SEMVER_RE.test(cleanTag)) {
+              fail(`Tag "${expectedTag}" is not valid SemVer (expected vMAJOR.MINOR.PATCH[-prerelease]).`);
+            }
+            if (cleanTag !== rootVer) {
+              fail(`Tag "${expectedTag}" (${cleanTag}) does not match repository version "${rootVer}".`);
+            }
+          }
+          console.log(`Verified synchronized version ${rootVer} (versionCode=${nextCode}) across Linux, Windows, and Android.`);
+        } else if (mode === 'bump') {
+          const bump = (process.env.VC_BUMP || 'patch').trim();
+          const custom = (process.env.VC_CUSTOM || '').trim().replace(/^v/, '');
+          const preid = (process.env.VC_PREID || 'beta').trim();
+
+          const m = rootVer.match(SEMVER_RE);
+          const major = Number(m[1]);
+          const minor = Number(m[2]);
+          const patch = Number(m[3]);
+          const prerelease = m[4] || '';
+
+          if (bump === 'custom') {
+            if (!custom || !SEMVER_RE.test(custom)) {
+              fail(`Invalid custom_version "${custom}". Must match SemVer (e.g. 1.2.0 or 1.2.0-beta.1).`);
+            }
+            nextVersion = custom;
+          } else if (bump === 'major') {
+            nextVersion = `${major + 1}.0.0`;
+          } else if (bump === 'minor') {
+            nextVersion = `${major}.${minor + 1}.0`;
+          } else if (bump === 'patch') {
+            nextVersion = prerelease ? `${major}.${minor}.${patch}` : `${major}.${minor}.${patch + 1}`;
+          } else if (bump === 'prerelease') {
+            if (prerelease && prerelease.startsWith(`${preid}.`)) {
+              const num = Number(prerelease.split('.').pop());
+              nextVersion = `${major}.${minor}.${patch}-${preid}.${Number.isFinite(num) ? num + 1 : 1}`;
+            } else {
+              nextVersion = `${major}.${minor}.${patch + 1}-${preid}.1`;
+            }
+          } else {
+            fail(`Unsupported bump type "${bump}". Use patch, minor, major, prerelease, or custom.`);
+          }
+
+          if (nextVersion !== rootVer) {
+            nextCode = gradle.versionCode + 1;
+          }
+
+          if (process.env.VC_UPDATE_FILES === 'true') {
+            writeCargoVersion(rootCargo, nextVersion);
+            if (fs.existsSync(coreCargo)) writeCargoVersion(coreCargo, nextVersion);
+            if (fs.existsSync(desktopCargo)) writeCargoVersion(desktopCargo, nextVersion);
+            if (fs.existsSync(androidGradle)) writeGradleVersion(androidGradle, nextVersion, nextCode);
+          }
+        } else {
+          fail(`Unsupported mode "${mode}". Use 'verify' or 'bump'.`);
+        }
+
+        const tag = `v${nextVersion}`;
+        const isPrerelease = nextVersion.includes('-');
+        const range = prevTag ? `${prevTag}..HEAD` : 'HEAD';
+        const rawLog = git(`git log ${range} --no-merges --pretty=format:"- %s (%h)"`);
+        const commits = rawLog ? rawLog.split('\n').filter((line) => !line.includes('[skip ci]')) : [];
+        const today = new Date().toISOString().slice(0, 10);
+        const bodyLines = commits.length > 0 ? commits : ['- Maintenance and release update'];
+        const changelogEntry = `## [${nextVersion}] - ${today}\n\n${bodyLines.join('\n')}\n`;
+
+        if (mode === 'bump' && process.env.VC_UPDATE_FILES === 'true') {
+          const changelogPath = 'CHANGELOG.md';
+          const header = '# Changelog\n\nAll notable changes to **openbro** are documented in this file.\n\n';
+          let existing = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : header;
+          if (!existing.includes(`## [${nextVersion}]`)) {
+            if (existing.includes('\n## [')) {
+              const idx = existing.indexOf('\n## [');
+              existing = `${existing.slice(0, idx)}\n${changelogEntry}\n${existing.slice(idx + 1)}`;
+            } else {
+              existing = `${existing.trimEnd()}\n\n${changelogEntry}`;
+            }
+            fs.writeFileSync(changelogPath, existing, 'utf8');
+          }
+        }
+
+        setOutput('version', nextVersion);
+        setOutput('version_code', nextCode);
+        setOutput('tag', tag);
+        setOutput('previous_tag', prevTag);
+        setOutput('is_prerelease', isPrerelease ? 'true' : 'false');
+        setOutput('changelog_entry', changelogEntry);
+        console.log(`Resolved version: ${nextVersion} (tag=${tag}, versionCode=${nextCode}, prerelease=${isPrerelease})`);
+        EOF

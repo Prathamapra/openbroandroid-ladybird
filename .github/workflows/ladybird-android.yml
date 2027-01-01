@@ -1,0 +1,155 @@
+name: Android Ladybird Port (Upstream)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ladybird_ref:
+        description: "Upstream LadybirdBrowser/ladybird branch, tag, or commit"
+        required: false
+        type: string
+        default: "master"
+      build_upstream_engine:
+        description: "Clone & cross-compile upstream Ladybird C++23 engine (long build)"
+        required: false
+        type: boolean
+        default: false
+      build_openbro_core:
+        description: "Also compile Rust openbro-core JNI library for arm64-v8a"
+        required: false
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "android-ladybird/**"
+      - ".github/workflows/ladybird-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ladybird-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-shell:
+    name: Android Shell + Multi-Process IPC APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Optional Rust openbro-core (.so)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_openbro_core }}
+        run: |
+          rustup target add aarch64-linux-android
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+          cargo ndk -t arm64-v8a --platform 28 -o android-ladybird/app/src/main/jniLibs build --release -p openbro-core
+
+      - name: Build Debug APK (Shell + IPC Bridge)
+        working-directory: android-ladybird
+        env:
+          ENABLE_LADYBIRD_ENGINE: "false"
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload Shell APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openbro-ladybird-shell-arm64-apk
+          path: android-ladybird/app/build/outputs/apk/debug/*.apk
+
+  build-upstream-ladybird:
+    name: Experimental Upstream Ladybird arm64-v8a Build
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_upstream_engine }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config nasm \
+            python3 python3-pip zip unzip tar curl git ccache bison flex gperf
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK r27
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Fetch official upstream LadybirdBrowser/ladybird
+        env:
+          LADYBIRD_REF: ${{ github.event.inputs.ladybird_ref }}
+        run: |
+          chmod +x android-ladybird/scripts/fetch-ladybird.sh
+          android-ladybird/scripts/fetch-ladybird.sh android-ladybird/third_party/ladybird "$LADYBIRD_REF"
+
+      - name: Configure & build upstream Ladybird for Android arm64-v8a
+        working-directory: android-ladybird
+        env:
+          ENABLE_LADYBIRD_ENGINE: "true"
+          LADYBIRD_SOURCE_DIR: ${{ github.workspace }}/android-ladybird/third_party/ladybird
+          LADYBIRD_REF: ${{ github.event.inputs.ladybird_ref }}
+          VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/android-ladybird/cmake/vcpkg-triplets
+        run: |
+          mkdir -p build-logs
+          gradle assembleDebug \
+            -PenableLadybirdEngine=true \
+            -PladybirdSourceDir="$LADYBIRD_SOURCE_DIR" \
+            -PladybirdRef="$LADYBIRD_REF" \
+            --stacktrace 2>&1 | tee build-logs/gradle-upstream.log
+
+      - name: Upload build logs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ladybird-upstream-android-logs
+          path: android-ladybird/build-logs/**
+
+      - name: Upload Upstream Ladybird APK (if produced)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openbro-ladybird-upstream-arm64-apk
+          path: android-ladybird/app/build/outputs/apk/debug/*.apk

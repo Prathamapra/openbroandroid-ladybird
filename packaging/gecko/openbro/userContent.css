@@ -1,0 +1,18 @@
+/* openbro — matching obsidian surfaces for internal Gecko pages */
+@-moz-document url("about:blank"), url("about:newtab"), url("about:home") {
+  html, body {
+    background-color: #0b0d12 !important;
+    color: #eef1f6 !important;
+  }
+}
+
+@-moz-document url-prefix("about:preferences"), url-prefix("about:addons") {
+  :root {
+    --in-content-page-background: #0b0d12 !important;
+    --in-content-box-background: #14171f !important;
+    --in-content-border-color: rgba(255, 255, 255, 0.08) !important;
+    --in-content-primary-button-background: #ff2424 !important;
+    --in-content-primary-button-background-hover: #e01f1f !important;
+    --in-content-accent-color: #ff2424 !important;
+  }
+}

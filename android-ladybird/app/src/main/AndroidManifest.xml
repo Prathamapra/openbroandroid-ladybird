@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:label="openbro (Ladybird)"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
+        android:extractNativeLibs="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Upstream Ladybird spawns helper executables over AF_UNIX IPC sockets.
+          On Android (W^X / API 29+), helper code must be packaged as native .so libraries
+          and hosted inside dedicated Service processes receiving socketpair FDs over Binder.
+        -->
+        <service
+            android:name=".service.WebContentService"
+            android:process=":webcontent"
+            android:isolatedProcess="true"
+            android:exported="false" />
+
+        <service
+            android:name=".service.RequestServerService"
+            android:process=":requestserver"
+            android:exported="false" />
+
+        <service
+            android:name=".service.ImageDecoderService"
+            android:process=":imagedecoder"
+            android:isolatedProcess="true"
+            android:exported="false" />
+    </application>
+</manifest>

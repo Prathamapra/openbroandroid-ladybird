@@ -1,0 +1,76 @@
+[workspace]
+members = [".", "crates/openbro-core", "crates/openbro-desktop"]
+resolver = "2"
+
+[package]
+name = "openbro"
+version = "1.0.6"
+edition = "2024"
+rust-version = "1.89"
+description = "Cross-platform minimalist web browser modeled on Hansolox80/gunwale using Mozilla Gecko (libxul on desktop, GeckoView on Android)."
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "openbro"
+path = "src/platform/mod.rs"
+
+[features]
+default = ["engine-gecko"]
+# Replaces wry/WebKitGTK/WebView2/WKWebView with the embedded Gecko (libxul) backend.
+engine-gecko = []
+# Optional Software WebRender fallback when GPU acceleration is disabled.
+gecko-sw-webrender = ["engine-gecko"]
+store = []
+
+[dependencies]
+# Windowing, menus, serialization, and storage — unchanged from upstream Gunwale.
+tao = "0.38"
+muda = "0.22"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
+url = "2.5"
+percent-encoding = { version = "2", default-features = false, features = ["alloc"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "content-blocking"] }
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "getrandom"] }
+sha2 = { version = "0.11", default-features = false }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+libloading = "0.8"
+
+[build-dependencies]
+cc = "1.2"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.release.package]
+adblock = { opt-level = "s" }
+aho-corasick = { opt-level = "s" }
+flatbuffers = { opt-level = "s" }
+memchr = { opt-level = "s" }
+regex = { opt-level = "s" }
+regex-automata = { opt-level = "s" }
+seahash = { opt-level = "s" }

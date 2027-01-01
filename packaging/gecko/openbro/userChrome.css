@@ -1,0 +1,135 @@
+/* openbro — Zen-inspired minimalist obsidian chrome for Mozilla Gecko (Firefox / Zen) */
+
+:root {
+  --openbro-bg: #0b0d12;
+  --openbro-sidebar: #0c0e12;
+  --openbro-surface: #14171f;
+  --openbro-surface-hover: #1a1f29;
+  --openbro-border: rgba(255, 255, 255, 0.07);
+  --openbro-text: #eef1f6;
+  --openbro-muted: #8f98a8;
+  --openbro-crimson: #ff2424;
+
+  --toolbar-bgcolor: var(--openbro-sidebar) !important;
+  --toolbar-color: var(--openbro-text) !important;
+  --toolbar-field-background-color: var(--openbro-surface) !important;
+  --toolbar-field-border-color: var(--openbro-border) !important;
+  --toolbar-field-color: var(--openbro-text) !important;
+  --toolbar-field-focus-background-color: #161a23 !important;
+  --toolbar-field-focus-border-color: rgba(255, 36, 36, 0.65) !important;
+  --lwt-accent-color: var(--openbro-bg) !important;
+  --lwt-text-color: var(--openbro-text) !important;
+  --sidebar-background-color: var(--openbro-sidebar) !important;
+  --sidebar-text-color: var(--openbro-text) !important;
+  --chrome-content-separator-color: var(--openbro-border) !important;
+  --tabpanel-background-color: var(--openbro-bg) !important;
+}
+
+#navigator-toolbox,
+#nav-bar,
+#PersonalToolbar,
+#TabsToolbar {
+  background-color: var(--openbro-sidebar) !important;
+  color: var(--openbro-text) !important;
+  border-color: var(--openbro-border) !important;
+  box-shadow: none !important;
+}
+
+#nav-bar {
+  padding: 4px 6px !important;
+  border-bottom: 1px solid var(--openbro-border) !important;
+}
+
+/* Streamlined pill URL bar */
+#urlbar-background {
+  background-color: var(--openbro-surface) !important;
+  border: 1px solid var(--openbro-border) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+#urlbar[focused="true"] > #urlbar-background,
+#urlbar[open] > #urlbar-background {
+  background-color: #161a23 !important;
+  border-color: rgba(255, 36, 36, 0.65) !important;
+  box-shadow: 0 0 0 1px rgba(255, 36, 36, 0.25) !important;
+}
+
+/* Crisp vertical tab sidebar (native Gecko verticalTabs & Zen) */
+#sidebar-main,
+#sidebar-box,
+#vertical-tabs {
+  background-color: var(--openbro-sidebar) !important;
+  border-right: 1px solid var(--openbro-border) !important;
+}
+
+.tab-background {
+  border-radius: 8px !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+}
+
+.tabbrowser-tab:hover .tab-background {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+}
+
+.tabbrowser-tab[selected="true"] .tab-background {
+  background-color: var(--openbro-surface-hover) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  position: relative !important;
+}
+
+/* Crimson active indicator bar */
+#tabbrowser-tabs[orient="vertical"] .tabbrowser-tab[selected="true"] .tab-background::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 2px;
+  background-color: var(--openbro-crimson);
+}
+
+#tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[selected="true"] .tab-background::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--openbro-crimson);
+}
+
+/* Clean rounded content viewport like Zen Browser */
+#tabbrowser-tabpanels,
+browser[type="content"] {
+  background-color: var(--openbro-bg) !important;
+}
+
+/* Remove extra tracking/promo clutter buttons */
+#firefox-view-button,
+#save-to-pocket-button,
+#import-button,
+#fxa-toolbar-menu-button,
+#whats-new-menu-button {
+  display: none !important;
+}
+
+/* Subtle toolbar hover states */
+.toolbarbutton-1 > .toolbarbutton-icon,
+.toolbarbutton-1 > .toolbarbutton-badge-stack {
+  border-radius: 7px !important;
+}
+
+.toolbarbutton-1:not([disabled="true"]):hover > .toolbarbutton-icon,
+.toolbarbutton-1:not([disabled="true"]):hover > .toolbarbutton-badge-stack {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+}
+
+/* Compact scrollbars */
+* {
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-width: thin;
+}
